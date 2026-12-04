@@ -6,7 +6,7 @@
 //    never changes, so a cached copy is never stale.
 //  - Google Fonts: served from cache, refreshed in the background.
 // Everything else — Firestore, sign-in, Last.fm, Cloudinary — isn't touched.
-const CACHE = 'mbh-v3';
+const CACHE = 'mbh-v4';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './manifest.json', './icon-192-v2.png', './favicon-32-v2.png'];
 
 self.addEventListener('install', (event) => {

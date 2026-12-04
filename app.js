@@ -1471,7 +1471,7 @@
           // (it's idempotent) and guarantees musicbeeTracks is actually
           // loaded before comparing it against Firestore's copy.
           await loadMusicbeeLibrary();
-          await loadOrSeedMusicbeeFirestore();
+          if(bbConfig())await bbRestore();else await loadOrSeedMusicbeeFirestore();
         }
       }
     });
@@ -3571,6 +3571,7 @@
   }
 
   async function saveMusicbeeLibrary(){
+    if(bbConfig())return;
     try{
       await window.storage.set(MUSICBEE_STORAGE_KEY, JSON.stringify({ tracks: musicbeeTracks, importedAt: musicbeeImportedAt }), false);
     }catch(e){
@@ -3609,7 +3610,7 @@
 
   async function writeMusicbeeFirestore(){
     const fb = window.__firebase;
-    if (!fb || !firebaseUser) return;
+    if (!fb || !firebaseUser || isLockedGuestAccount || bbConfig()) return;
     try{
       const chunks = chunkMusicbeeTracks(musicbeeTracks);
       // Chunks first, manifest last — so a reader never sees the new chunk
@@ -3771,7 +3772,122 @@
     }).filter(t => t.artist && t.album && t.title);
   }
 
-  musicbeeImportBtn.addEventListener('click', () => musicbeeImportFile.click());
+
+  // Brakebills bridge: owner-authenticated, music-only, browser-mediated.
+  // Credentials and the linked library cache are device-local, never in Firebase or backups.
+  const BB_LINK_KEY = 'mbh-brakebills-link-v1';
+  const BB_CACHE_KEY = 'mbh-brakebills-metadata-v1';
+  let bbBusy = false, bbAppliedRevision = '', bbGeneration = 0;
+  function bbConfig(){
+    try{const v=JSON.parse(localStorage.getItem(BB_LINK_KEY)||'null');return v&&typeof v.url==='string'&&typeof v.token==='string'?v:null;}catch{return null;}
+  }
+  function bbAddress(raw){
+    const u=new URL(raw.trim());
+    if(u.protocol!=='https:'||!u.hostname.endsWith('.ts.net')||u.username||u.password||u.search||u.hash)throw Error('Use your private Tailscale HTTPS Brakebills address.');
+    return u.href.replace(/\/+$/,'');
+  }
+  function bbLinkLabel(){
+    bbLinkButton.textContent=bbConfig()?'Manage Brakebills sync':'Connect Brakebills';
+  }
+  function bbSetTracks(tracks,revision,allowShrink=false){
+    if(!Array.isArray(tracks)||!tracks.length||tracks.length>100000||typeof revision!=='string'||!/^[a-f0-9]{64}$/.test(revision))throw Error('Invalid MusicBee metadata snapshot');
+    if(tracks.some(t=>!t||typeof t.artist!=='string'||typeof t.album!=='string'||typeof t.title!=='string'||typeof t.grouping!=='string'||typeof t.loved!=='boolean'||(t.rating!==null&&(!Number.isFinite(t.rating)||t.rating<0||t.rating>100))))throw Error('Incomplete MusicBee metadata');
+    if(!allowShrink&&musicbeeTracks.length&&tracks.length<musicbeeTracks.length*.99)throw Error('MusicBee library appears to have shrunk by more than 1%; retained the existing metadata. Use manual sync to approve an intentional change.');
+    musicbeeTracks=tracks;bbAppliedRevision=revision;
+    rebuildMusicbeeAlbumIndex();updateMusicbeeUI();renderResultsTab();
+  }
+  async function bbReadMusic(){
+    const fb=window.__firebase,uid=firebaseUser?.uid;
+    if(!fb||!uid||uid!==OWNER_FIREBASE_UID||isLockedGuestAccount||!cloudReadOk)throw Error('Sign in as the My Blue Heaven owner and let cloud sync finish.');
+    const ref=fb.doc(fb.db,'users',uid,'appData','main');
+    const read=async ref=>{const snap=await fb.getDoc(ref);if(!snap.exists()||snap.metadata?.fromCache)throw Error('A fresh cloud snapshot is unavailable');return snap.data();};
+    const first=await read(ref);
+    const names=['albums','artists','activities','songs'];
+    if(first.version!==2||!first.parts)throw Error('A versioned cloud music snapshot is required');
+    const result={};
+    await Promise.all(names.map(async name=>{
+      const part=first.parts[name];
+      if(!part||typeof part.rev!=='string'||!Number.isInteger(part.count)||part.count<1||part.count>256||!Number.isSafeInteger(part.at))throw Error('Missing cloud music part: '+name);
+      const chunks=await Promise.all(Array.from({length:part.count},(_,i)=>read(syncPartRef(fb,uid,name,part.rev,i))));
+      if(chunks.some(c=>typeof c.json!=='string'))throw Error('Incomplete cloud music part');
+      const raw=chunks.map(c=>c.json).join('');
+      if(Number.isInteger(part.chars)&&raw.length!==part.chars)throw Error('Cloud music part length changed');
+      result[name]=JSON.parse(raw);
+    }));
+    const second=await read(ref);
+    if(names.some(n=>second.parts?.[n]?.rev!==first.parts[n].rev))throw Error('Cloud music changed during synchronization; retry on next refresh.');
+    const a=result.albums,ar=result.artists,act=result.activities,so=result.songs;
+    if(a.isComplete!==true||!Array.isArray(a.finalRanking)||!a.finalRanking.length||!Array.isArray(ar.artistRows)||!ar.artistRows.length||!Array.isArray(act.activityRows))throw Error('Completed albums, artists and concert history are required');
+    const albums=a.finalRanking.map((raw,i)=>{const p=parseEntry(raw);if(!p.valid)throw Error('Invalid ranked album');return {rank:i+1,artist:p.artist,album:p.album,...(p.year?{year:Number(p.year)}:{})};});
+    const artists=[],seenLive=[],images={},dates=new Map();
+    for(const [i,row] of ar.artistRows.entries()){
+      if(!row||typeof row.name!=='string'||!row.name.trim()||!Array.isArray(row.concerts))throw Error('Incomplete artist ranking');
+      const artist=row.name.trim(),key=artistKeyOf(artist),existing=new Set();
+      if(dates.has(key))throw Error('Duplicate artist');
+      dates.set(key,{artist,dates:existing});artists.push({rank:i+1,artist});
+      for(const c of row.concerts){seenLive.push({artist,date:c.date,location:c.location||''});existing.add(c.date);}
+      if(typeof row.coverPhoto==='string'&&/^https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/[^?#]+$/.test(row.coverPhoto))images[artist]=row.coverPhoto;
+    }
+    for(const row of act.activityRows){
+      const match=dates.get(row?.artistKey);
+      if(row?.category==='concert'&&match&&!match.dates.has(row.date)){seenLive.push({artist:match.artist,date:row.date,location:row.location||row.name||''});match.dates.add(row.date);}
+    }
+    const songs=so.songIsComplete===true&&Array.isArray(so.songFinalRanking)?so.songFinalRanking.map((raw,i)=>{const p=parseSongEntry(raw);if(!p.artist||!p.title)throw Error('Invalid ranked song');return {rank:i+1,artist:p.artist,title:p.title,album:p.album||''};}):null;
+    return {snapshot:{format:1,albums,artists,seenLive},images,songs,sourceRevision:Object.fromEntries(names.map(n=>[n,first.parts[n].at])),metadataRevision:bbAppliedRevision};
+  }
+  async function bbSync(announce=false){
+    const cfg=bbConfig(),generation=bbGeneration;
+    if(!cfg||bbBusy||!firebaseUser||isLockedGuestAccount)return;
+    bbBusy=true;
+    try{
+      const payload=await bbReadMusic();
+      const resp=await fetch(cfg.url+'/api/mbh/exchange',{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json','X-MBH-Token':cfg.token},body:JSON.stringify(payload),signal:AbortSignal.timeout(45000)});
+      if(!resp.ok){let d;try{d=await resp.json();}catch{}throw Error(d?.detail||'Brakebills sync failed ('+resp.status+')');}
+      const data=await resp.json();
+      if(generation!==bbGeneration||bbConfig()?.token!==cfg.token)return;
+      if(data.metadataReady&&data.tracks){
+        const shrink=Array.isArray(data.tracks)&&musicbeeTracks.length&&data.tracks.length<musicbeeTracks.length*.99;
+        const approve=shrink&&announce&&confirm('The MusicBee library has shrunk from '+musicbeeTracks.length.toLocaleString()+' to '+data.tracks.length.toLocaleString()+' tracks. Is this intentional? Your original CSV fallback will remain intact.');
+        bbSetTracks(data.tracks,data.metadataRevision,approve);
+        try{await window.storage.set(BB_CACHE_KEY,JSON.stringify({tracks:data.tracks,revision:data.metadataRevision}),false);}catch{}
+      }
+      if(announce)showToast(data.metadataReady?'Brakebills music synchronized':'Rankings synchronized; MusicBee metadata not ready');
+      bbLinkButton.title='Last synchronized '+new Date().toLocaleString();
+    }catch(e){bbLinkButton.title='Sync unavailable: '+e.message;if(announce)showToast(e.message);}
+    finally{bbBusy=false;}
+  }
+  const bbLinkButton=document.createElement('button');
+  bbLinkButton.type='button';bbLinkButton.className='btn-ghost';bbLinkLabel();
+  musicbeeImportBtn.insertAdjacentElement('afterend',bbLinkButton);
+  bbLinkButton.addEventListener('click',async()=>{
+    if(!firebaseUser||firebaseUser.uid!==OWNER_FIREBASE_UID||isLockedGuestAccount){showToast('Sign in as the My Blue Heaven owner first');return;}
+    const existing=bbConfig();
+    if(existing){
+      if(confirm('Synchronize with Brakebills now? Cancel to manage the connection.')){await bbSync(true);return;}
+      if(!confirm('Disconnect Brakebills on this device and return to the previous MusicBee library?'))return;
+      bbGeneration++;localStorage.removeItem(BB_LINK_KEY);bbAppliedRevision='';bbLinkLabel();
+      musicbeeTracks=[];musicbeeImportedAt=null;await loadMusicbeeLibrary();await loadOrSeedMusicbeeFirestore();renderResultsTab();return;
+    }
+    const address=prompt('Private Brakebills HTTPS address (Tailscale Serve)');
+    if(!address)return;
+    const token=prompt('Pairing key from Brakebills Rankings → Connect My Blue Heaven');
+    if(!token)return;
+    try{
+      const url=bbAddress(address);
+      if(!/^[A-Za-z0-9_-]{40,64}$/.test(token.trim()))throw Error('Invalid pairing key');
+      localStorage.setItem(BB_LINK_KEY,JSON.stringify({url,token:token.trim()}));bbGeneration++;bbLinkLabel();
+      await bbSync(true);
+    }catch(e){showToast(e.message);}
+  });
+  async function bbRestore(){
+    if(!bbConfig()||!firebaseUser||firebaseUser.uid!==OWNER_FIREBASE_UID||isLockedGuestAccount)return;
+    try{const cached=await window.storage.get(BB_CACHE_KEY,false);if(cached?.value){const d=JSON.parse(cached.value);bbSetTracks(d.tracks,d.revision,true);}}catch{}
+    await bbSync();
+  }
+  setInterval(()=>{if(document.visibilityState==='visible')bbSync();},120000);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')bbSync();});
+
+  musicbeeImportBtn.addEventListener('click', () => {if(bbConfig()){showToast('Disconnect Brakebills before importing a CSV');return;}musicbeeImportFile.click();});
   musicbeeImportFile.addEventListener('change', (e) => {
     const file = e.target.files[0];
     if (!file) return;
