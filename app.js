@@ -3833,7 +3833,10 @@
       if(row?.category==='concert'&&match&&!match.dates.has(row.date)){seenLive.push({artist:match.artist,date:row.date,location:row.location||row.name||''});match.dates.add(row.date);}
     }
     const songs=so.songIsComplete===true&&Array.isArray(so.songFinalRanking)?so.songFinalRanking.map((raw,i)=>{const p=parseSongEntry(raw);if(!p.artist||!p.title)throw Error('Invalid ranked song');return {rank:i+1,artist:p.artist,title:p.title,album:p.album||''};}):null;
-    return {snapshot:{format:1,albums,artists,seenLive},images,songs,sourceRevision:Object.fromEntries(names.map(n=>[n,first.parts[n].at])),metadataRevision:bbAppliedRevision};
+    // Only transmit the owner's actual album tier boundaries, from the same verified cloud album revision.
+    const bounds=a.tierBoundaries;
+    const albumTiers=a.tierBoundariesTotal===albums.length&&Array.isArray(bounds)&&bounds.length===3&&bounds.every(Number.isInteger)&&0<bounds[0]&&bounds[0]<bounds[1]&&bounds[1]<bounds[2]&&bounds[2]<albums.length?bounds:undefined;
+    return {snapshot:{format:1,albums,artists,seenLive,...(albumTiers===undefined?{}:{albumTiers})},images,songs,sourceRevision:Object.fromEntries(names.map(n=>[n,first.parts[n].at])),metadataRevision:bbAppliedRevision};
   }
   async function bbSync(announce=false){
     const cfg=bbConfig(),generation=bbGeneration;
@@ -3841,8 +3844,18 @@
     bbBusy=true;
     try{
       const payload=await bbReadMusic();
-      const resp=await fetch(cfg.url+'/api/mbh/exchange',{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json','X-MBH-Token':cfg.token},body:JSON.stringify(payload),signal:AbortSignal.timeout(45000)});
-      if(!resp.ok){let d;try{d=await resp.json();}catch{}throw Error(d?.detail||'Brakebills sync failed ('+resp.status+')');}
+      const exchange=body=>fetch(cfg.url+'/api/mbh/exchange',{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json','X-MBH-Token':cfg.token},body:JSON.stringify(body),signal:AbortSignal.timeout(45000)});
+      let resp=await exchange(payload);
+      if(!resp.ok){
+        let d;try{d=await resp.json();}catch{}
+        // Older Brakebills versions reject unknown snapshot keys before writing anything.
+        // Retry only that exact validation response; never mask authentication or other failures.
+        if(resp.status===422&&d?.detail==='Expected format 1 with albums and artists arrays'&&payload.snapshot.albumTiers!==undefined&&generation===bbGeneration&&bbConfig()?.token===cfg.token){
+          const {albumTiers,...snapshot}=payload.snapshot;
+          resp=await exchange({...payload,snapshot});
+          if(!resp.ok){let e;try{e=await resp.json();}catch{}throw Error(e?.detail||'Brakebills sync failed ('+resp.status+')');}
+        }else throw Error(d?.detail||'Brakebills sync failed ('+resp.status+')');
+      }
       const data=await resp.json();
       if(generation!==bbGeneration||bbConfig()?.token!==cfg.token)return;
       if(data.metadataReady&&data.tracks){
