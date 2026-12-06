@@ -878,7 +878,7 @@
   // One write at a time — a change landing mid-write queues exactly one
   // follow-up, which picks up everything that changed in the meantime.
   async function writeFirestoreData(nonArt=false){
-    if (firestoreWriteInFlight){ firestoreWritePending = true; return; }
+    if (firestoreWriteInFlight || bbRankAppendBusy){ firestoreWritePending = true; return; }
     firestoreWriteInFlight = writeChangedSyncParts(nonArt);
     try{ await firestoreWriteInFlight; }finally{ firestoreWriteInFlight = null; }
     if (firestoreWritePending){ firestoreWritePending = false; writeFirestoreData(); }
@@ -944,6 +944,8 @@
       const mergeManifest = (current) => {
         const now = Date.now();
         const remoteParts = (current && current.version === 2 && current.parts) || {};
+        // A stale ranking editor must not erase an append committed on another device.
+        for(const name of changedNames)if((name==='albums'||name==='songs')&&syncedParts[name]?.rev&&remoteParts[name]?.rev!==syncedParts[name].rev)throw Error('Ranking changed on another device; reload before saving');
         const parts = Object.assign({}, remoteParts, ownParts);
         const retired = (current && Array.isArray(current.retired) ? current.retired : []).slice();
         for (const name of changedNames){
@@ -3777,7 +3779,7 @@
   // Credentials and the linked library cache are device-local, never in Firebase or backups.
   const BB_LINK_KEY = 'mbh-brakebills-link-v1';
   const BB_CACHE_KEY = 'mbh-brakebills-metadata-v1';
-  let bbBusy = false, bbAppliedRevision = '', bbGeneration = 0;
+  let bbBusy = false, bbAppliedRevision = '', bbGeneration = 0, bbRankAppendBusy = false;
   function bbConfig(){
     try{const v=JSON.parse(localStorage.getItem(BB_LINK_KEY)||'null');return v&&typeof v.url==='string'&&typeof v.token==='string'?v:null;}catch{return null;}
   }
@@ -3796,7 +3798,7 @@
     musicbeeTracks=tracks;bbAppliedRevision=revision;
     rebuildMusicbeeAlbumIndex();updateMusicbeeUI();renderResultsTab();
   }
-  async function bbReadMusic(){
+  async function bbReadMusic(readState=null){
     const fb=window.__firebase,uid=firebaseUser?.uid;
     if(!fb||!uid||uid!==OWNER_FIREBASE_UID||isLockedGuestAccount||!cloudReadOk)throw Error('Sign in as the My Blue Heaven owner and let cloud sync finish.');
     const ref=fb.doc(fb.db,'users',uid,'appData','main');
@@ -3816,6 +3818,7 @@
     }));
     const second=await read(ref);
     if(names.some(n=>second.parts?.[n]?.rev!==first.parts[n].rev))throw Error('Cloud music changed during synchronization; retry on next refresh.');
+    if(readState){readState.parts=first.parts;readState.raw=result;}
     const a=result.albums,ar=result.artists,act=result.activities,so=result.songs;
     if(a.isComplete!==true||!Array.isArray(a.finalRanking)||!a.finalRanking.length||!Array.isArray(ar.artistRows)||!ar.artistRows.length||!Array.isArray(act.activityRows))throw Error('Completed albums, artists and concert history are required');
     const albums=a.finalRanking.map((raw,i)=>{const p=parseEntry(raw);if(!p.valid)throw Error('Invalid ranked album');return {rank:i+1,artist:p.artist,album:p.album,...(p.year?{year:Number(p.year)}:{})};});
@@ -3838,12 +3841,82 @@
     const albumTiers=a.tierBoundariesTotal===albums.length&&Array.isArray(bounds)&&bounds.length===3&&bounds.every(Number.isInteger)&&0<bounds[0]&&bounds[0]<bounds[1]&&bounds[1]<bounds[2]&&bounds[2]<albums.length?bounds:undefined;
     return {snapshot:{format:1,albums,artists,seenLive,...(albumTiers===undefined?{}:{albumTiers})},images,songs,sourceRevision:Object.fromEntries(names.map(n=>[n,first.parts[n].at])),metadataRevision:bbAppliedRevision};
   }
+  // A request remains pending on Brakebills until a fresh cloud snapshot contains it.
+  // Only append to a completed, unchanged list using a version-checked manifest transaction.
+  async function bbAppendRankings(requests, readState, cfg, generation){
+    if(!Array.isArray(requests)||!requests.length||requests.length>100||bbRankAppendBusy||firestoreWriteInFlight||cloudLoadInFlight||guestViewEnabled||isLockedGuestAccount)return false;
+    const fb=window.__firebase,uid=firebaseUser?.uid;
+    if(!fb?.runTransaction||uid!==OWNER_FIREBASE_UID||!cloudReadOk)return false;
+    const valid=()=>firebaseUser?.uid===uid&&bbGeneration===generation&&bbConfig()?.token===cfg.token&&!isLockedGuestAccount&&!guestViewEnabled;
+    const plans=[];
+    for(const kind of ['albums','songs']){
+      const album=kind==='albums',raw=readState.raw[kind],part=readState.parts[kind],ranked=album?raw.finalRanking:raw.songFinalRanking;
+      const local=album?finalRanking:songFinalRanking;
+      if(!(album?isComplete&&!editMode: songIsComplete&&!songEditMode)||!(album?raw.isComplete:raw.songIsComplete)||!Array.isArray(ranked)||JSON.stringify(local)!==JSON.stringify(ranked)||syncedParts[kind]?.rev!==part.rev)continue;
+      const next=ranked.slice(),before=JSON.stringify(local),added=[];
+      for(const q of requests.filter(x=>x?.kind===kind)){
+        if(typeof q.artist!=='string'||!q.artist.trim()||q.artist.includes(' - ')||typeof q.album!=='string'||!q.album.trim())continue;
+        const n=normalizeForMatch;
+        if(album){
+          if(next.some(s=>{const p=parseEntry(s);return n(p.artist||'')===n(q.artist)&&n(p.album||'')===n(q.album)&&(!q.year||!p.year||Number(p.year)===q.year)}))continue;
+          const item=q.artist+' - '+q.album+(q.year?' ('+q.year+')':''),p=parseEntry(item);
+          if(!p.valid||p.artist!==q.artist||p.album!==q.album)continue;
+          if(next.length>=3000)break;next.push(item);added.push(item);
+        }else{
+          if(typeof q.title!=='string'||!q.title.trim())continue;
+          if(next.some(s=>{const p=parseSongEntry(s);return n(p.artist||'')===n(q.artist)&&n(p.title||'')===n(q.title)&&(!p.album||n(p.album)===n(q.album))}))continue;
+          const item=q.artist+' - '+q.title+' ('+q.album+')',p=parseSongEntry(item);
+          if(p.artist!==q.artist||p.title!==q.title||p.album!==q.album)continue;
+          if(next.length>=20000)break;next.push(item);added.push(item);
+        }
+      }
+      if(!added.length)continue;
+      const stamp=new Date(Math.max(Date.now(),part.at+1)).toISOString();
+      const updated=album?{...raw,items:next.slice(),finalRanking:next,history:[],savedAt:stamp,tierBoundariesTotal:raw.tierBoundariesTotal===ranked.length?next.length:raw.tierBoundariesTotal}:{...raw,songItems:next.slice(),songFinalRanking:next,songHistory:[],songSavedAt:stamp};
+      const json=JSON.stringify(updated),chunks=chunkJsonString(json),rev=Date.now().toString(36)+Math.random().toString(36).slice(2,10);
+      plans.push({kind,album,part,before,next,added,updated,stamp,json,chunks,rev});
+    }
+    if(!plans.length||!valid())return false;
+    bbRankAppendBusy=true;
+    try{
+      const manifestRef=fb.doc(fb.db,'users',uid,'appData','main');
+      await Promise.all(plans.flatMap(p=>p.chunks.map((json,i)=>fb.setDoc(syncPartRef(fb,uid,p.kind,p.rev,i),{json}))));
+      const unchanged=()=>plans.every(p=>JSON.stringify(p.album?finalRanking:songFinalRanking)===p.before&&(p.album?!editMode&&isComplete:!songEditMode&&songIsComplete));
+      if(!valid()||!unchanged())return false;
+      const manifest=await fb.runTransaction(fb.db,async tx=>{
+        const snap=await tx.get(manifestRef),current=snap.data();
+        if(!valid()||!unchanged()||current?.version!==2||plans.some(p=>current.parts?.[p.kind]?.rev!==p.part.rev))throw Error('Rankings changed during Add to MBH; retry after sync');
+        const parts={...current.parts},retired=[...(current.retired||[])];
+        for(const p of plans){parts[p.kind]={rev:p.rev,count:p.chunks.length,chars:p.json.length,at:new Date(p.stamp).getTime()};retired.push({name:p.kind,rev:p.part.rev,count:p.part.count,at:Date.now()});}
+        const merged={...current,parts,retired,savedAt:new Date().toISOString()};tx.set(manifestRef,merged);return merged;
+      });
+      if(!valid())return true;
+      for(const p of plans){
+        // Preserve a local edit made while the transaction was in flight.
+        // If it changed, leave its old baseline so the writer's revision guard cannot clobber the cloud.
+        if(JSON.stringify(p.album?finalRanking:songFinalRanking)!==p.before||(p.album?editMode: songEditMode)){showToast('MBH addition saved in cloud; reload to merge your current ranking edits.');continue;}
+        syncedParts[p.kind]=manifest.parts[p.kind];
+        if(p.album){
+          finalRanking=p.next;items=p.next.slice();history=[];lastSavedAt=p.stamp;tierBoundariesTotal=p.updated.tierBoundariesTotal;
+          const {savedAt,...part}=p.updated;syncedPartJson.albums=JSON.stringify(part);
+          try{await window.storage.set(STORAGE_KEY,JSON.stringify({items,history,isComplete,finalRanking,loadingDock,savedAt:lastSavedAt}),false);}catch{}
+          renderResultsTab();
+        }else{
+          songFinalRanking=p.next;songItems=p.next.slice();songHistory=[];songLastSavedAt=p.stamp;syncedPartJson.songs=p.json;
+          try{await window.storage.set(SONG_STORAGE_KEY,JSON.stringify({songItems,songHistory,songIsComplete,songFinalRanking,savedAt:songLastSavedAt}),false);}catch{}
+          renderSongResultsTab();
+        }
+      }
+      showToast('Added '+plans.reduce((n,p)=>n+p.added.length,0)+' to My Blue Heaven rankings');
+      return true;
+    }finally{bbRankAppendBusy=false;if(firestoreWritePending){firestoreWritePending=false;writeFirestoreData();}}
+  }
   async function bbSync(announce=false){
     const cfg=bbConfig(),generation=bbGeneration;
     if(!cfg||bbBusy||!firebaseUser||isLockedGuestAccount)return;
     bbBusy=true;
     try{
-      const payload=await bbReadMusic();
+      const readState={},payload=await bbReadMusic(readState);
       const exchange=body=>fetch(cfg.url+'/api/mbh/exchange',{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json','X-MBH-Token':cfg.token},body:JSON.stringify(body),signal:AbortSignal.timeout(45000)});
       let resp=await exchange(payload);
       if(!resp.ok){
@@ -3858,6 +3931,10 @@
       }
       const data=await resp.json();
       if(generation!==bbGeneration||bbConfig()?.token!==cfg.token)return;
+      if(data.pendingRankingAdds?.length&&await bbAppendRankings(data.pendingRankingAdds,readState,cfg,generation)){
+        // Exchange a fresh authoritative snapshot immediately to acknowledge the append.
+        const confirmed=await exchange(await bbReadMusic());if(!confirmed.ok)throw Error('Rankings saved; confirmation pending next sync');
+      }
       if(data.metadataReady&&data.tracks){
         const shrink=Array.isArray(data.tracks)&&musicbeeTracks.length&&data.tracks.length<musicbeeTracks.length*.99;
         const approve=shrink&&announce&&confirm('The MusicBee library has shrunk from '+musicbeeTracks.length.toLocaleString()+' to '+data.tracks.length.toLocaleString()+' tracks. Is this intentional? Your original CSV fallback will remain intact.');
