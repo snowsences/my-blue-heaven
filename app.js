@@ -3785,11 +3785,11 @@
   }
   function bbAddress(raw){
     const u=new URL(raw.trim());
-    if(u.protocol!=='https:'||!u.hostname.endsWith('.ts.net')||u.username||u.password||u.search||u.hash)throw Error('Use your private Tailscale HTTPS Brakebills address.');
+    if(u.protocol!=='https:'||!u.hostname.endsWith('.ts.net')||u.username||u.password||u.search||u.hash)throw Error('Use your private Tailscale HTTPS My Blue Heaven address.');
     return u.href.replace(/\/+$/,'');
   }
   function bbLinkLabel(){
-    bbLinkButton.textContent=bbConfig()?'Manage Brakebills sync':'Connect Brakebills';
+    bbLinkButton.textContent=bbConfig()?'Manage My Blue Heaven sync':'Connect My Blue Heaven';
   }
   function bbSetTracks(tracks,revision,allowShrink=false){
     if(!Array.isArray(tracks)||!tracks.length||tracks.length>100000||typeof revision!=='string'||!/^[a-f0-9]{64}$/.test(revision))throw Error('Invalid MusicBee metadata snapshot');
@@ -3800,7 +3800,7 @@
   }
   async function bbReadMusic(readState=null){
     const fb=window.__firebase,uid=firebaseUser?.uid;
-    if(!fb||!uid||uid!==OWNER_FIREBASE_UID||isLockedGuestAccount||!cloudReadOk)throw Error('Sign in as the My Blue Heaven owner and let cloud sync finish.');
+    if(!fb||!uid||uid!==OWNER_FIREBASE_UID||isLockedGuestAccount||!cloudReadOk)throw Error('Sign in as the Two-Top owner and let cloud sync finish.');
     const ref=fb.doc(fb.db,'users',uid,'appData','main');
     const read=async ref=>{const snap=await fb.getDoc(ref);if(!snap.exists()||snap.metadata?.fromCache)throw Error('A fresh cloud snapshot is unavailable');return snap.data();};
     const first=await read(ref);
@@ -3907,7 +3907,7 @@
           renderSongResultsTab();
         }
       }
-      showToast('Added '+plans.reduce((n,p)=>n+p.added.length,0)+' to My Blue Heaven rankings');
+      showToast('Added '+plans.reduce((n,p)=>n+p.added.length,0)+' to Two-Top rankings');
       return true;
     }finally{bbRankAppendBusy=false;if(firestoreWritePending){firestoreWritePending=false;writeFirestoreData();}}
   }
@@ -3926,8 +3926,8 @@
         if(resp.status===422&&d?.detail==='Expected format 1 with albums and artists arrays'&&payload.snapshot.albumTiers!==undefined&&generation===bbGeneration&&bbConfig()?.token===cfg.token){
           const {albumTiers,...snapshot}=payload.snapshot;
           resp=await exchange({...payload,snapshot});
-          if(!resp.ok){let e;try{e=await resp.json();}catch{}throw Error(e?.detail||'Brakebills sync failed ('+resp.status+')');}
-        }else throw Error(d?.detail||'Brakebills sync failed ('+resp.status+')');
+          if(!resp.ok){let e;try{e=await resp.json();}catch{}throw Error(e?.detail||'My Blue Heaven sync failed ('+resp.status+')');}
+        }else throw Error(d?.detail||'My Blue Heaven sync failed ('+resp.status+')');
       }
       const data=await resp.json();
       if(generation!==bbGeneration||bbConfig()?.token!==cfg.token)return;
@@ -3941,7 +3941,7 @@
         bbSetTracks(data.tracks,data.metadataRevision,approve);
         try{await window.storage.set(BB_CACHE_KEY,JSON.stringify({tracks:data.tracks,revision:data.metadataRevision}),false);}catch{}
       }
-      if(announce)showToast(data.metadataReady?'Brakebills music synchronized':'Rankings synchronized; MusicBee metadata not ready');
+      if(announce)showToast(data.metadataReady?'My Blue Heaven music synchronized':'Rankings synchronized; MusicBee metadata not ready');
       bbLinkButton.title='Last synchronized '+new Date().toLocaleString();
     }catch(e){bbLinkButton.title='Sync unavailable: '+e.message;if(announce)showToast(e.message);}
     finally{bbBusy=false;}
@@ -3950,17 +3950,17 @@
   bbLinkButton.type='button';bbLinkButton.className='btn-ghost';bbLinkLabel();
   musicbeeImportBtn.insertAdjacentElement('afterend',bbLinkButton);
   bbLinkButton.addEventListener('click',async()=>{
-    if(!firebaseUser||firebaseUser.uid!==OWNER_FIREBASE_UID||isLockedGuestAccount){showToast('Sign in as the My Blue Heaven owner first');return;}
+    if(!firebaseUser||firebaseUser.uid!==OWNER_FIREBASE_UID||isLockedGuestAccount){showToast('Sign in as the Two-Top owner first');return;}
     const existing=bbConfig();
     if(existing){
-      if(confirm('Synchronize with Brakebills now? Cancel to manage the connection.')){await bbSync(true);return;}
-      if(!confirm('Disconnect Brakebills on this device and return to the previous MusicBee library?'))return;
+      if(confirm('Synchronize with My Blue Heaven now? Cancel to manage the connection.')){await bbSync(true);return;}
+      if(!confirm('Disconnect My Blue Heaven on this device and return to the previous MusicBee library?'))return;
       bbGeneration++;localStorage.removeItem(BB_LINK_KEY);bbAppliedRevision='';bbLinkLabel();
       musicbeeTracks=[];musicbeeImportedAt=null;await loadMusicbeeLibrary();await loadOrSeedMusicbeeFirestore();renderResultsTab();return;
     }
-    const address=prompt('Private Brakebills HTTPS address (Tailscale Serve)');
+    const address=prompt('Private My Blue Heaven HTTPS address (Tailscale Serve)');
     if(!address)return;
-    const token=prompt('Pairing key from Brakebills Rankings → Connect My Blue Heaven');
+    const token=prompt('Pairing key from My Blue Heaven Rankings → Connect Two-Top');
     if(!token)return;
     try{
       const url=bbAddress(address);
@@ -3977,7 +3977,7 @@
   setInterval(()=>{if(document.visibilityState==='visible')bbSync();},120000);
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')bbSync();});
 
-  musicbeeImportBtn.addEventListener('click', () => {if(bbConfig()){showToast('Disconnect Brakebills before importing a CSV');return;}musicbeeImportFile.click();});
+  musicbeeImportBtn.addEventListener('click', () => {if(bbConfig()){showToast('Disconnect My Blue Heaven before importing a CSV');return;}musicbeeImportFile.click();});
   musicbeeImportFile.addEventListener('change', (e) => {
     const file = e.target.files[0];
     if (!file) return;

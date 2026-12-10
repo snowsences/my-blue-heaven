@@ -1,4 +1,4 @@
-// Service worker for My Blue Heaven: lets the installed app open offline
+// Service worker for Two-Top: lets the installed app open offline
 // and skips re-downloading the libraries on repeat visits.
 //  - The app's own files (same origin): network first, so an online load
 //    always gets the latest version — the cached copy is only used offline.
@@ -6,7 +6,7 @@
 //    never changes, so a cached copy is never stale.
 //  - Google Fonts: served from cache, refreshed in the background.
 // Everything else — Firestore, sign-in, Last.fm, Cloudinary — isn't touched.
-const CACHE = 'mbh-v4';
+const CACHE = 'mbh-v5';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './manifest.json', './icon-192-v2.png', './favicon-32-v2.png'];
 
 self.addEventListener('install', (event) => {
