@@ -1,0 +1,53 @@
+/* Two-Top identity layer. Keep the existing layout, ranking behavior,
+   storage keys, image assets and responsive navigation intact. */
+:root {
+  --bg: #172e31;
+  --bg-2: #102326;
+  --panel: #223d40;
+  --panel-line: rgba(243,238,225,.12);
+  --chalk: #f6f1e6;
+  --chalk-dim: #b0bdb9;
+  --card: #f4efe2;
+  --card-hi: #fffbf2;
+  --ink: #162c30;
+  --amber: #f1b75b;
+  --amber-dark: #e5a348;
+  --radius: 12px;
+}
+html, body { background-image: none; }
+.top-nav-wrap { border-bottom: 0; box-shadow: 0 4px 18px rgba(0,0,0,.16); }
+.top-nav-brand { font-size: 20px; font-weight: 800; letter-spacing: -.045em; }
+.top-nav-brand img { width: 30px; height: 30px; border-radius: 7px; display: block; flex: none; }
+.top-nav-btn.active { font-weight: 700; }
+.group-sub-tabs::after { background: transparent; }
+.group-sub-tab-btn { letter-spacing: -.025em; }
+.group-sub-tab-btn.active::after, .group-sub-tabs .sub-tab-ink { border-radius: 2px; }
+h1, .page-heading-row h1 { letter-spacing: -.035em; }
+.eyebrow { letter-spacing: .09em; font-weight: 700; }
+.btn-primary, .btn-ghost { border-radius: 10px; }
+.duel-card { box-shadow: 0 5px 16px rgba(0,0,0,.16); }
+.vs-badge { border: 0; box-shadow: 0 3px 12px rgba(0,0,0,.28); color: var(--amber); }
+:is(.top-nav-btn,.top-nav-settings-btn,.group-sub-tab-btn,.btn-primary,.btn-ghost,.tab-btn,.view-toggle-btn,.duel-card):focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 3px;
+}
+@media (min-width:769px) {
+  .top-nav-brand { display: inline-flex; align-items: center; gap: 9px; }
+  .top-nav-inner { gap: 24px; }
+  .top-nav { gap: 8px; align-items: center; }
+  .top-nav-btn { height: 40px; align-self: center; padding: 0 11px; border: 0; border-radius: 9px; white-space: nowrap; }
+  .top-nav-btn:hover { background: var(--bg); }
+  .top-nav-btn.active { background: var(--panel); color: var(--amber); }
+}
+@media (min-width:769px) and (max-width:1050px) {
+  .top-nav-inner { gap: 12px; }
+  .top-nav { gap: 3px; }
+  .top-nav:not(.guest-top-nav) { gap: 3px; }
+  .top-nav-btn { padding-inline: 6px; }
+  .top-nav-brand { font-size: 18px; gap: 6px; }
+  .top-nav-brand img { width: 25px; height: 25px; }
+}
+@media (max-width:768px) {
+  .top-nav-wrap { box-shadow: 0 -4px 18px rgba(0,0,0,.18); }
+  .top-nav-btn.active .top-nav-icon { color: var(--amber); }
+}
