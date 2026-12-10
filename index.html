@@ -8,12 +8,13 @@
 <link rel="icon" type="image/png" sizes="16x16" href="favicon-16-v2.png">
 <link rel="apple-touch-icon" href="apple-touch-icon-v2.png">
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#142A2E">
+<meta name="theme-color" content="#102326">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Two-Top">
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="two-top-brand.css">
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/12.18.0/firebase-app.js";
   import {
@@ -67,7 +68,7 @@
 
   <div class="top-nav-wrap">
     <div class="top-nav-inner">
-      <span class="top-nav-brand">Two-Top</span>
+      <span class="top-nav-brand"><img src="icon-192-v2.png" alt="" width="30" height="30">Two-Top</span>
       <div class="top-nav">
         <button class="top-nav-btn active" id="top-nav-music-btn" type="button"><span class="top-nav-icon">🎧</span><span class="top-nav-label">Music</span></button>
         <button class="top-nav-btn" id="top-nav-food-btn" type="button"><span class="top-nav-icon">🍅</span><span class="top-nav-label">Food</span></button>
