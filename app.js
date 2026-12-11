@@ -260,7 +260,7 @@
   const topNavNatureBtn = document.getElementById('top-nav-nature-btn');
   const topNavPhotosBtn = document.getElementById('top-nav-photos-btn');
   const topNavArtBtn = document.getElementById('top-nav-art-btn');
-  let activeTopGroup = 'music';
+  let activeTopGroup = 'food';
   let activeMusicSubPage = 'albums';
   let activeFoodSubPage = 'restaurants';
   let activeToolsSubPage = 'fun';
@@ -272,10 +272,9 @@
   // without turning transient UI state into a synced or permanent setting.
   const NAV_SESSION_KEY = 'mbh-active-page';
   const NAV_SESSION_PAGES = new Set([
-    'albums', 'songs', 'artists', 'restaurants', 'dishes',
+    'restaurants', 'dishes',
     'hikes', 'parks', 'roads', 'photos', 'photo-calendar',
-    'books', 'movies', 'games', 'shows',
-    'trips', 'fun', 'settings'
+    'trips', 'fun', 'search', 'settings'
   ]);
   function rememberSessionPage(page){
     if (!NAV_SESSION_PAGES.has(page)) return;
@@ -1472,8 +1471,7 @@
           // and may not have finished yet — re-awaiting it here is harmless
           // (it's idempotent) and guarantees musicbeeTracks is actually
           // loaded before comparing it against Firestore's copy.
-          await loadMusicbeeLibrary();
-          if(bbConfig())await bbRestore();else await loadOrSeedMusicbeeFirestore();
+          // Retired music integrations no longer sync from Two Top.
         }
       }
     });
@@ -3974,8 +3972,7 @@
     try{const cached=await window.storage.get(BB_CACHE_KEY,false);if(cached?.value){const d=JSON.parse(cached.value);bbSetTracks(d.tracks,d.revision,true);}}catch{}
     await bbSync();
   }
-  setInterval(()=>{if(document.visibilityState==='visible')bbSync();},120000);
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')bbSync();});
+  // Rankings have moved to My Blue Heaven; no background bridge sync from Two Top.
 
   musicbeeImportBtn.addEventListener('click', () => {if(bbConfig()){showToast('Disconnect My Blue Heaven before importing a CSV');return;}musicbeeImportFile.click();});
   musicbeeImportFile.addEventListener('change', (e) => {
@@ -5042,6 +5039,7 @@
   // levels deep under a top-level group, a single flat set of "which nav
   // button is active" toggles doesn't apply the same way it used to.
   function switchTopPage(page){
+    if (!NAV_SESSION_PAGES.has(page)) page = 'restaurants';
     // Defense in depth alongside the CSS-hidden Settings button itself —
     // this account never lands on Settings regardless of how 'settings'
     // got passed in.
@@ -5159,19 +5157,16 @@
   // active, then shows whatever sub-page was last active within that group
   // (defaulting to each group's first sub-page the very first time).
   function switchTopGroup(group){
+    if (!['food','photos','nature','trips','tools'].includes(group)) group='food';
     activeTopGroup = group;
-    topNavMusicBtn.classList.toggle('active', group === 'music');
     topNavFoodBtn.classList.toggle('active', group === 'food');
     topNavNatureBtn.classList.toggle('active', group === 'nature');
     topNavPhotosBtn.classList.toggle('active', group === 'photos');
-    topNavArtBtn.classList.toggle('active', group === 'art');
     topNavTripsBtn.classList.toggle('active', group === 'trips');
     topNavToolsBtn.classList.toggle('active', group === 'tools');
-    if (group === 'music') switchTopPage(activeMusicSubPage);
-    else if (group === 'food') switchTopPage(activeFoodSubPage);
+    if (group === 'food') switchTopPage(activeFoodSubPage);
     else if (group === 'nature') switchTopPage(activeNatureSubPage);
     else if (group === 'photos') switchTopPage(activePhotosSubPage);
-    else if (group === 'art') switchTopPage(activeArtSubPage);
     else if (group === 'trips') switchTopPage('trips');
     // Tools holds Fun and Settings as sub-tabs. In Guest View (the owner
     // previewing it) the Fun page is already reachable from the guest bar, so
@@ -5242,10 +5237,7 @@
       return;
     }
 
-    if (['albums', 'songs', 'artists'].includes(page)){
-      switchMusicSubPage(page);
-      switchTopGroup('music');
-    } else if (['restaurants', 'dishes'].includes(page)){
+    if (['restaurants', 'dishes'].includes(page)){
       switchFoodSubPage(page);
       switchTopGroup('food');
     } else if (['photos', 'photo-collections', 'photo-calendar'].includes(page)){
@@ -5254,9 +5246,6 @@
     } else if (['hikes', 'parks', 'roads'].includes(page)){
       switchNatureSubPage(page);
       switchTopGroup('nature');
-    } else if (['books', 'movies', 'games', 'shows'].includes(page)){
-      switchArtSubPage(page);
-      switchTopGroup('art');
     } else if (page === 'trips'){
       switchTopGroup('trips');
     } else {
@@ -5265,12 +5254,10 @@
     }
   }
 
-  topNavMusicBtn.addEventListener('click', () => switchTopGroup('music'));
   topNavFoodBtn.addEventListener('click', () => switchTopGroup('food'));
   topNavNatureBtn.addEventListener('click', () => switchTopGroup('nature'));
   topNavPhotosBtn.addEventListener('click', () => switchTopGroup('photos'));
   document.querySelectorAll('[data-photo-subpage]').forEach(b => b.addEventListener('click', () => switchPhotosSubPage(b.dataset.photoSubpage)));
-  topNavArtBtn.addEventListener('click', () => switchTopGroup('art'));
   topNavTripsBtn.addEventListener('click', () => switchTopGroup('trips'));
   topNavToolsBtn.addEventListener('click', () => switchTopGroup('tools'));
   [toolsSubtabFunBtn, toolsSubtabFunBtn2].forEach(b => b.addEventListener('click', () => switchToolsSubPage('fun')));
@@ -5296,19 +5283,15 @@
   // already has each sub-tab directly clickable and a swipe gesture there
   // would just be an unexpected, unsupported thing to try.
   const GROUP_SUBPAGES = {
-    music: ['albums', 'songs', 'artists'],
     food: ['restaurants', 'dishes'],
     photos: ['photos', 'photo-calendar'],
     nature: ['hikes', 'parks', 'roads'],
-    art: ['books', 'movies', 'games', 'shows'],
     tools: ['fun', 'search', 'settings'],
   };
   const GROUP_SWITCHERS = {
-    music: switchMusicSubPage,
     food: switchFoodSubPage,
     photos: switchPhotosSubPage,
     nature: switchNatureSubPage,
-    art: switchArtSubPage,
     tools: switchToolsSubPage,
   };
   function getActiveSubPageForGroup(group){
@@ -15858,8 +15841,7 @@
 
   updateCount();
   const coverRotationReadyPromise = loadCoverRotationSetting();
-  loadLastfmConfig();
-  loadMusicbeeLibrary();
+  // Retired music integrations are not loaded on startup.
   const guestViewReadyPromise = loadGuestViewSetting();
   const localSettingsLoadedPromise = Promise.all([loadDishOrder(), loadRestaurantTierRecord()]);
   loadHikeProgress();
@@ -18444,6 +18426,9 @@
     return names.sort((x, y) => x.localeCompare(y));
   }
   function activityOpenArtist(key){
+    // Keep historical concert links as data, but do not open retired rankings.
+    return;
+
     const map = artistAlbumMap();
     const info = map.get(key);
     if (!info || info.albums.length < ARTIST_MIN_ALBUMS) return;
