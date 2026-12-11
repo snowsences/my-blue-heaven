@@ -5873,3 +5873,7 @@ dialog.song-sort-helper.album-sort-helper [data-choice]{
 button.music-grouping-edit{font-family:inherit;cursor:pointer;border:0;touch-action:manipulation;}
 button.music-grouping-edit:hover,button.music-grouping-edit:focus-visible{color:var(--amber);}
 button.music-grouping-add{background:transparent;color:var(--chalk-dim);font-size:17px;line-height:1;min-width:26px;min-height:28px;padding:3px 6px;}
+
+/* Retired rankings remain inert for compatibility with historical backup readers. */
+.retired-ranking-page,.retired-ranking-settings{display:none!important}
+@media(min-width:769px){body:not(.guest-view-active) #top-nav-tools-btn .top-nav-label{display:inline}}
