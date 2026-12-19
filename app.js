@@ -2736,6 +2736,7 @@
     lightboxDeleteBtn.classList.remove('show');
     lightboxCaption.classList.remove('show');
     lightboxGotoBtn.classList.remove('show');
+    lightboxDishCoverBtn.classList.remove('show');
     artLightboxOverlay.classList.add('show');
     lightboxZoomIn();
   }
@@ -2911,8 +2912,26 @@
   // all, so the course is found by URL instead and gated on that course's
   // OWN photo count (the lightbox there may hold every photo in the
   // restaurant, not just this one course's).
+  function currentRestaurantMorePhoto(){
+    if (guestViewEnabled || isLockedGuestAccount || !lightboxPhotos || !lightboxCoverContext) return null;
+    const {restaurantIndex, morePhotosVisitId} = lightboxCoverContext;
+    if (restaurantIndex === undefined || morePhotosVisitId === undefined) return null;
+    const r = restaurantRows[restaurantIndex];
+    const visit = r?.visits?.find(v => v.id === morePhotosVisitId);
+    const url = lightboxEntryUrl(lightboxPhotos[lightboxIndex]);
+    if (!url || !visit || !visit.photos?.includes(url)) return null;
+    return {restaurantIndex, visit, url};
+  }
+
   function updateLightboxDishCoverBtn(){
     if (!lightboxPhotos){ lightboxDishCoverBtn.classList.remove('show'); return; }
+    // Reuse the secondary action for unattached visit photos.
+    if (currentRestaurantMorePhoto()){
+      lightboxDishCoverBtn.textContent = 'Set as Course';
+      lightboxDishCoverBtn.classList.remove('is-cover');
+      lightboxDishCoverBtn.classList.add('show');
+      return;
+    }
     const entry = lightboxPhotos[lightboxIndex];
     const dishId = (entry && typeof entry === 'object') ? entry.dishId : null;
     if (dishId){
@@ -3135,6 +3154,7 @@
     artLightboxImg.src = cloudinaryThumbUrl(refreshedPhotos[lightboxIndex], 1600);
     updateLightboxCounter();
     updateLightboxCoverToggle();
+    updateLightboxDishCoverBtn();
   });
   lightboxGotoBtn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -3187,6 +3207,21 @@
   lightboxDishCoverBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     if (!lightboxPhotos) return;
+    const morePhoto = currentRestaurantMorePhoto();
+    if (morePhoto){
+      const {restaurantIndex, visit, url} = morePhoto;
+      closeArtLightbox();
+      // Reuse the original URL, preserving any restaurant cover selection.
+      // Save both sides of the move together in the original visit.
+      visit.photos.splice(visit.photos.indexOf(url), 1);
+      if (!visit.courses) visit.courses = [];
+      visit.courses.push({ text: '', score: null, photos: [url] });
+      saveRestaurantProgress();
+      renderRestaurantsPage();
+      if (openRestaurantIndex === restaurantIndex) renderRestaurantDetailsContent();
+      showToast('Photo moved to a new course');
+      return;
+    }
     const entry = lightboxPhotos[lightboxIndex];
     const dishId = (entry && typeof entry === 'object') ? entry.dishId : null;
     const course = dishId ? findCourseByDishId(dishId) : findRestaurantLightboxCourse();
@@ -15243,7 +15278,7 @@
     const visitsHtml = visitCount >= 2
       ? ' <span class="restaurant-visits" title="Visited ' + visitCount + ' times">×' + visitCount + '</span>'
       : '';
-    const meta = [r.cuisine, r.location].filter(Boolean).join(' • ');
+    const meta = [r.cuisine, r.location, !guestViewEnabled && !isLockedGuestAccount ? restaurantDisplayedPrice(r) : ''].filter(Boolean).join(' • ');
 
     const sortedVisits = sortedRestaurantVisits(r);
     const activeVisit = getActiveVisit(r);
@@ -15397,7 +15432,7 @@
         const url = (activeVisit.photos || [])[i];
         if (!url) return;
         const allPhotos = gatherAllRestaurantPhotos(r);
-        openPhotoLightbox(allPhotos, allPhotos.indexOf(url), { restaurantIndex: openRestaurantIndex });
+        openPhotoLightbox(allPhotos, allPhotos.indexOf(url), { restaurantIndex: openRestaurantIndex, morePhotosVisitId: activeVisit.id });
       });
     });
     wireRestaurantCourseThumbDrag(activeVisit);
@@ -15543,7 +15578,7 @@
         if (e.target.closest('.restaurant-photo-remove-btn')) return; // handled separately below
         const url = (activeVisit.photos || [])[Number(thumb.dataset.photoIndex)];
         const allPhotos = gatherAllRestaurantPhotos(r);
-        openPhotoLightbox(allPhotos, allPhotos.indexOf(url), { restaurantIndex: openRestaurantIndex });
+        openPhotoLightbox(allPhotos, allPhotos.indexOf(url), { restaurantIndex: openRestaurantIndex, morePhotosVisitId: activeVisit.id });
       });
     });
     restaurantDetailsPanelInner.querySelectorAll('.restaurant-photo-remove-btn').forEach(btn => {
