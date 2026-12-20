@@ -22402,6 +22402,96 @@
   }
   document.getElementById('trip-import-btn').addEventListener('click', tripOpenImport);
 
+  // ChatGPT trip inbox: private, read-only GitHub connection, owner-only.
+  const tripInboxRepo='snowsences/red-ridge-recipes';
+  const tripInboxTokenKey='two-top-trip-inbox-token-v1';
+  const tripInboxDoneKey='two-top-trip-inbox-done-v1';
+  let tripInboxBusy=false, tripInboxStatus='Not connected';
+  const tripInboxOwner=()=>firebaseUser?.uid===OWNER_FIREBASE_UID&&!isLockedGuestAccount&&!guestViewEnabled&&cloudReadOk;
+  const tripInboxToken=()=>{try{return localStorage.getItem(tripInboxTokenKey)||'';}catch{return '';}};
+  function tripInboxDone(){try{return new Set(JSON.parse(localStorage.getItem(tripInboxDoneKey)||'[]'));}catch{return new Set();}}
+  function tripInboxSetStatus(message){tripInboxStatus=message;const el=document.getElementById('trip-inbox-status');if(el)el.textContent=message;tripInboxButton.title=message;}
+  async function tripInboxRequest(path,token,raw=false){
+    const response=await fetch('https://api.github.com/repos/'+tripInboxRepo+path,{headers:{Authorization:'Bearer '+token,Accept:raw?'application/vnd.github.raw+json':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'},cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(20000)});
+    if(!response.ok)throw Error('GitHub returned '+response.status);
+    const body=await response.text();if(body.length>2000000)throw Error('Inbox response too large');
+    return JSON.parse(body);
+  }
+  async function tripInboxSync(announce=false){
+    const token=tripInboxToken();
+    if(tripInboxBusy||!token||!tripInboxOwner()||!navigator.onLine||!window.TwoTopTripInbox)return;
+    tripInboxBusy=true;
+    const active=()=>tripInboxOwner()&&tripInboxToken()===token;
+    try{
+      const meta=await tripInboxRequest('',token);
+      if(meta.private!==true||meta.full_name?.toLowerCase()!==tripInboxRepo)throw Error('Wrong or non-private inbox');
+      const files=await tripInboxRequest('/contents/trips',token);
+      if(!Array.isArray(files)||files.length>=1000)throw Error('Trip inbox is full or invalid');
+      const done=tripInboxDone(), commands=files.filter(f=>f.type==='file'&&window.TwoTopTripInbox.fileId(f.name)&&!done.has(f.name));
+      let added=0,errors=[];
+      // Check the cloud's trip revision before applying a batch. Do not
+      // import into a stale browser or race a currently running save.
+      if(commands.length&&active()){
+        if(firestoreWriteInFlight||cloudLoadInFlight){tripInboxSetStatus('Waiting for current sync');return;}
+        const fb=window.__firebase;
+        const snap=await fb.getDoc(fb.doc(fb.db,'users',firebaseUser.uid,'appData','main'));
+        if(!active()||snap.metadata?.fromCache)throw Error('A fresh cloud snapshot is unavailable');
+        const remote=snap.data()?.parts?.trips?.rev||'';
+        if(remote!==(syncedParts.trips?.rev||'')){
+          await runCloudLoad();tripInboxSetStatus('Cloud trips refreshed; retrying next check');return;
+        }
+        for(const f of commands){
+          if(!active())break;
+          try{
+            if(f.size>160000)throw Error('Trip file too large');
+            const input=await tripInboxRequest('/contents/trips/'+encodeURIComponent(f.name),token,true);
+            if(!active())break;
+            const plan=window.TwoTopTripInbox.planTrip(input,f.name,tripRows);
+            if(plan){
+              const row=tripNormalize(plan.trip);
+              if(plan.priorId){const i=tripRows.findIndex(t=>t.id===plan.priorId);if(i<0)throw Error('Trip changed; retry');tripRows[i]=row;}
+              else tripRows.push(row);
+              saveTripProgress();tripRefresh();added++;
+            }
+            done.add(f.name);
+          }catch(e){errors.push(f.name+': '+e.message);if(errors.length>=5)break;}
+        }
+        // Receipts stay on this device even if a trip is deliberately deleted.
+        // The command IDs are also stored on the trip for cross-device retries.
+        try{localStorage.setItem(tripInboxDoneKey,JSON.stringify([...done]));}catch{}
+      }
+      if(active()){
+        tripInboxSetStatus(errors.length?errors.join(' · '):'Up to date · '+new Date().toLocaleTimeString());
+        if(added)showToast(added===1?'Trip received from ChatGPT':added+' trip updates received from ChatGPT');
+        else if(announce)showToast(errors.length?'Some trip imports need attention':'Trip inbox up to date');
+      }
+    }catch(e){if(active()){tripInboxSetStatus(e.message);if(announce)showToast(e.message);}}
+    finally{tripInboxBusy=false;}
+  }
+  const tripInboxButton=document.createElement('button');
+  tripInboxButton.type='button';tripInboxButton.className='btn-ghost';tripInboxButton.textContent='ChatGPT inbox';
+  document.getElementById('trip-import-btn').insertAdjacentElement('afterend',tripInboxButton);
+  tripInboxButton.addEventListener('click',()=>{
+    if(!tripInboxOwner()){showToast('Sign in as the owner and let cloud sync finish');return;}
+    const connected=!!tripInboxToken();
+    tsheetOpen({title:'ChatGPT trip inbox',
+      bodyHtml:'<p class="tf-hint">Receive trips and additions from ChatGPT through your private GitHub inbox while Two-Top is open. Connect on this device with a fine-grained read-only Contents token for red-ridge-recipes.</p>'+(connected?'':'<label class="tf-label" for="trip-inbox-token">Read-only token</label><input class="tf-input" type="password" autocomplete="off" id="trip-inbox-token">')+'<p class="tf-hint" id="trip-inbox-status" role="status"></p>',
+      actions:connected?[{label:'Disconnect',onClick:()=>{localStorage.removeItem(tripInboxTokenKey);tsheetClose();tripInboxSetStatus('Not connected');}},{label:'Sync now',primary:true,onClick:()=>tripInboxSync(true)}]:[{label:'Cancel',onClick:tsheetClose},{label:'Connect',primary:true,onClick:async()=>{
+        const token=document.getElementById('trip-inbox-token').value.trim();
+        if(!/^github_pat_[A-Za-z0-9_]+$/.test(token)){tripInboxSetStatus('Use a fine-grained GitHub token');return;}
+        if(tripInboxBusy)return;
+        tripInboxBusy=true;
+        try{const meta=await tripInboxRequest('',token);if(meta.private!==true||meta.full_name?.toLowerCase()!==tripInboxRepo)throw Error('Wrong or non-private inbox');if(!tripInboxOwner())return;localStorage.setItem(tripInboxTokenKey,token);tsheetClose();tripInboxSetStatus('Connected');}
+        catch(e){tripInboxSetStatus(e.message);}
+        finally{tripInboxBusy=false;}
+        await tripInboxSync(true);
+      }}],onOpen:()=>tripInboxSetStatus(connected?tripInboxStatus:'Not connected')});
+  });
+  setInterval(()=>{if(!document.hidden)tripInboxSync();},60000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)tripInboxSync();});
+  window.addEventListener('online',()=>tripInboxSync());
+
+
   // Back button: the little sheet closes first, then (below the details panels) the trip itself.
   BACK_BUTTON_OVERLAYS.push({ el: tripOverlay, openClass: 'open' });
   BACK_BUTTON_OVERLAYS.push({ el: tsheetOverlay, openClass: 'open' });
