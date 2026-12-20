@@ -22470,7 +22470,11 @@
   }
   const tripInboxButton=document.createElement('button');
   tripInboxButton.type='button';tripInboxButton.className='btn-ghost';tripInboxButton.textContent='ChatGPT inbox';
-  document.getElementById('trip-import-btn').insertAdjacentElement('afterend',tripInboxButton);
+  const tripInboxSettings=document.createElement('div');
+  tripInboxSettings.className='settings-section';
+  tripInboxSettings.innerHTML='<h2 class="settings-section-title">Trip automation</h2><div class="import-row"><span>Receive trips and updates from ChatGPT</span></div>';
+  tripInboxSettings.querySelector('.import-row').append(tripInboxButton);
+  document.getElementById('firebase-status-text').closest('.settings-section').insertAdjacentElement('afterend',tripInboxSettings);
   tripInboxButton.addEventListener('click',()=>{
     if(!tripInboxOwner()){showToast('Sign in as the owner and let cloud sync finish');return;}
     const connected=!!tripInboxToken();
