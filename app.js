@@ -5257,7 +5257,15 @@
 
   function restoreSessionPage(){
     const page = readSessionPage();
-    if (!page) return;
+    if (!page){
+      // The default page is already active in the HTML, but its rows were
+      // loaded asynchronously. Render it even without saved navigation.
+      // Do not switch away from a page the user opened during startup.
+      const active = document.querySelector('.top-page.active');
+      const activePage = active ? active.id.slice('page-'.length) : 'restaurants';
+      switchTopPage(NAV_SESSION_PAGES.has(activePage) ? activePage : 'restaurants');
+      return;
+    }
 
     // Guest View has a deliberately smaller navigation surface. The owner
     // can still restore Settings in preview mode; the locked guest account
